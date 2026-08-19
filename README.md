@@ -9,6 +9,13 @@ hip, standing on a round display base.
 Everything is generated procedurally from primitives — there is no mesh asset
 to download, and every proportion is a named constant you can tune.
 
+Proportions are matched to the reference: a slim adult of roughly 7.3 heads,
+with the shorts hem landing at the knee at the same fraction of total height as
+the photo. That head-to-body ratio is what keeps the figure from reading as a
+chibi/Funko caricature — it is the single setting that most affects the
+likeness, and it lives in the vertical landmark block at the top of the
+script.
+
 > The face is a generic stylised low-poly face. This models the **costume**,
 > not a likeness of any particular person.
 
@@ -57,18 +64,26 @@ size with no rescaling.
 ## Printing notes
 
 - **Single colour:** slice `figurine.stl`. At the default 90 mm it is about
-  18 cm³ of material and needs no supports beyond the hat brim.
+  12 cm³ of material and needs no supports beyond the hat brim.
 - **Multi colour:** load everything in `parts/`. The sixteen colour groups are
   an exact partition of the same solid — neighbouring parts share surfaces
   with no overlaps and no gaps, so they reassemble perfectly. The run report
   prints how far the summed part volumes drift from the merged solid; it
   should read ~0.01%.
-- **Feature sizes** are clamped to the print scale: 1.2 mm for free-standing
-  parts (sandal straps, thumb, buttons) and 0.9 mm for relief braced by the
-  surface behind it (glasses rims, brows, mouth). Below roughly 70 mm those
-  clamps start visibly inflating the small details — the glasses in particular
-  grow until they crowd the brows, at which point the brows are dropped
-  automatically. For fine detail, print at 90 mm or above, ideally on resin.
+- **Feature sizes** are clamped to the print scale: `MIN_FEATURE_MM` (1.2 mm)
+  for free-standing parts — sandal straps, thumb, buttons — and
+  `MIN_DETAIL_MM` (0.6 mm) for relief braced by the surface behind it, such as
+  the glasses rims, brows and mouth. The second is deliberately finer: it is
+  raised lettering-style detail sitting on a solid face, not a free-standing
+  wall, so it survives at sizes a standalone feature would not. It is
+  comfortable on resin and about 1.5 extrusion widths on a 0.4 mm FDM nozzle.
+- **Print at 90 mm or above.** The head is only about 11 mm tall at 90 mm, so
+  the clamps above are what set how fine the face can look — the glasses
+  frames in particular are near their floor there and read chunkier than the
+  reference. They get closer to the photo the larger you print; at 150 mm they
+  are comfortably in proportion. Below ~70 mm the clamps start visibly
+  inflating small details, and if the glasses grow enough to crowd the brows
+  the brows are dropped automatically rather than buried.
 
 ## Design notes
 
@@ -91,7 +106,10 @@ all traced back to this:
 - Exactly mirrored left/right parts meeting at `x=0`, and cap planes shared
   between concentric parts. Every part is now displaced by a deterministic
   sub-micron `EPS_JITTER` — about 2 µm at print scale, far below any printer's
-  resolution — which destroys the exact coincidence and nothing else.
+  resolution — which destroys the exact coincidence and nothing else. That
+  offset is keyed on the part's *name* rather than a build counter, so
+  omitting a part with `--no-base` cannot re-roll the offsets of everything
+  built after it and tip an unrelated boolean into failure.
 - Two pieces of face relief sharing the same surface offset. Each now uses a
   distinct `(out, into)` pair.
 

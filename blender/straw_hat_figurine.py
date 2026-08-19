@@ -93,9 +93,9 @@ from mathutils import Euler, Matrix, Vector
 # Axes: +Z up, the character faces -Y (Blender's convention), so the character's
 # left hand is at +X and their right hand at -X.
 
-TOTAL_H_ESTIMATE = 1.090   # sole-to-hat-top plus base, used for pre-scale sizing
+TOTAL_H_ESTIMATE = 1.091   # sole-to-hat-top plus base, used for pre-scale sizing
 MIN_FEATURE_MM = 1.2       # free-standing rods and straps
-MIN_DETAIL_MM = 0.9        # rims and relief braced by the surface behind them
+MIN_DETAIL_MM = 0.6        # rims and relief braced by the surface behind them
 
 # Left/right parts are exact mirrors, so where they meet at x=0 the solver gets
 # perfectly coincident vertices and edges -- the same degeneracy as tangency,
@@ -105,32 +105,35 @@ MIN_DETAIL_MM = 0.9        # rims and relief braced by the surface behind them
 # case is ~2 um at a 90 mm print height).
 EPS_JITTER = 3e-6
 
-# vertical landmarks: the soles sit at 0.0 and the crown at 1.0 by definition
-Z_ANKLE = 0.045
-Z_KNEE, Z_HEM = 0.255, 0.300
-Z_CROTCH, Z_HIP = 0.455, 0.520
-Z_WAIST, Z_CHEST = 0.575, 0.700
-Z_SHOULDER, Z_NECK = 0.795, 0.815
-Z_CHIN, Z_EYE = 0.850, 0.914
+# Vertical landmarks: the soles sit at 0.0 and the crown at 1.0 by definition.
+# Tuned to the reference photo's build -- a slim adult of about 7.3 heads, with
+# the chin at 0.863. Shortening the head is what stops the figure reading as a
+# chibi/Funko caricature; the horizontal half-widths below are scaled to match.
+Z_ANKLE = 0.042
+Z_KNEE, Z_HEM = 0.280, 0.302
+Z_CROTCH, Z_HIP = 0.475, 0.535
+Z_WAIST, Z_CHEST = 0.600, 0.715
+Z_SHOULDER, Z_NECK = 0.812, 0.832
+Z_CHIN, Z_EYE = 0.863, 0.925
 # The hairline must clear the brows, or the brow relief lands inside the hair
 # cap (both near-black) and simply disappears.
-Z_HAIRLINE = 0.952
+Z_HAIRLINE = 0.962
 
 # horizontal landmarks
-X_HIP_JOINT = 0.052
-X_FOOT = 0.074
+X_HIP_JOINT = 0.046
+X_FOOT = 0.066
 
 MATERIALS = {
     "skin_body":  (0.93, 0.76, 0.63),
     "skin_arms":  (0.93, 0.76, 0.63),
     "skin_head":  (0.93, 0.76, 0.63),
     "hair":       (0.05, 0.04, 0.05),
-    "vest":       (0.72, 0.07, 0.09),
+    "vest":       (0.78, 0.05, 0.06),
     "buttons":    (0.97, 0.74, 0.09),
     "shorts":     (0.09, 0.22, 0.66),
     "cuffs":      (0.95, 0.95, 0.94),
     "hat_straw":  (0.85, 0.68, 0.34),
-    "hat_band":   (0.55, 0.06, 0.08),
+    "hat_band":   (0.70, 0.06, 0.07),
     "sandal":     (0.42, 0.28, 0.17),
     "straps":     (0.04, 0.04, 0.04),
     "eye_white":  (0.96, 0.96, 0.95),
@@ -163,7 +166,6 @@ GROUP_PRIORITY = [
 
 GROUPS = {}      # group name -> [objects]
 _UNIT_MM = 1.0   # millimetres per body unit, filled in by main()
-_PART_INDEX = 0  # drives the symmetry-breaking jitter, see EPS_JITTER
 
 
 def min_feature():
@@ -185,19 +187,26 @@ def thin(value):
 # Mesh construction helpers
 # ---------------------------------------------------------------------------
 
-def part_jitter():
-    """A deterministic sub-micron offset that breaks exact mirror symmetry."""
-    global _PART_INDEX
-    i = _PART_INDEX
-    _PART_INDEX += 1
-    return (((i * 7) % 11 - 5) * EPS_JITTER,
-            ((i * 5) % 13 - 6) * EPS_JITTER,
-            ((i * 3) % 17 - 8) * EPS_JITTER)
+def part_jitter(name):
+    """A deterministic sub-micron offset that breaks exact mirror symmetry.
+
+    Keyed on the part's name, not a running counter: with a counter, omitting
+    one part (--no-base) shifts the offset of every part built after it, which
+    silently re-rolls the whole model's boolean behaviour and can tip a
+    marginal case into a torn mesh. By name, a part's offset depends only on
+    itself, so the feature toggles cannot perturb unrelated geometry.
+    """
+    h = 2166136261
+    for ch in name:
+        h = ((h ^ ord(ch)) * 16777619) & 0xFFFFFFFF
+    return (((h % 11) - 5) * EPS_JITTER,
+            (((h >> 8) % 13) - 6) * EPS_JITTER,
+            (((h >> 16) % 17) - 8) * EPS_JITTER)
 
 
 def make_obj(name, verts, faces, group):
     """Build an object from raw geometry, clean it, and file it under a group."""
-    jx, jy, jz = part_jitter()
+    jx, jy, jz = part_jitter(name)
     verts = [(v[0] + jx, v[1] + jy, v[2] + jz) for v in verts]
     me = bpy.data.meshes.new(name)
     me.from_pydata([tuple(v) for v in verts], [], [tuple(f) for f in faces])
@@ -399,13 +408,13 @@ def rounded_rect_pts(hw, hh, r, corner_seg=2):
 # (z, half-width, half-depth, superellipse exponent, y-centre) -- build_head
 # lofts exactly this table, and head_front_y() evaluates the same surface.
 HEAD_RINGS = [
-    (0.840, 0.049, 0.054, 0.85, -0.004),
-    (0.862, 0.059, 0.066, 0.82, -0.003),
-    (0.888, 0.064, 0.073, 0.80, 0.000),
-    (0.914, 0.067, 0.076, 0.80, 0.000),
-    (0.946, 0.065, 0.074, 0.82, 0.000),
-    (0.974, 0.057, 0.065, 0.85, 0.000),
-    (0.994, 0.032, 0.036, 0.90, 0.000),
+    (0.856, 0.038, 0.041, 0.85, -0.003),
+    (0.876, 0.046, 0.050, 0.82, -0.002),
+    (0.900, 0.050, 0.056, 0.80, 0.000),
+    (0.925, 0.052, 0.058, 0.80, 0.000),
+    (0.954, 0.050, 0.056, 0.82, 0.000),
+    (0.980, 0.044, 0.050, 0.85, 0.000),
+    (0.998, 0.025, 0.027, 0.90, 0.000),
 ]
 
 
@@ -501,12 +510,12 @@ def build_base(seg):
     (coplanar input for the solver) or stands proud of the underside and makes
     the finished piece rock.
     """
-    r = 0.255
+    r = 0.205
     verts, faces = loft([
-        ring_superellipse(-0.042, r * 0.96, r * 0.96, seg, 1.0),
-        ring_superellipse(-0.034, r, r, seg, 1.0),
+        ring_superellipse(-0.038, r * 0.96, r * 0.96, seg, 1.0),
+        ring_superellipse(-0.031, r, r, seg, 1.0),
         ring_superellipse(0.000, r, r, seg, 1.0),
-        ring_superellipse(0.006, r * 0.94, r * 0.94, seg, 1.0),
+        ring_superellipse(0.005, r * 0.94, r * 0.94, seg, 1.0),
     ])
     make_obj("base_disc", verts, faces, "base")
 
@@ -514,30 +523,30 @@ def build_base(seg):
 def build_legs(sides):
     for side, sx in (("r", -1.0), ("l", 1.0)):
         path = [
-            (sx * X_HIP_JOINT, 0.000, 0.472),
-            (sx * 0.058, 0.000, 0.400),
-            (sx * 0.063, 0.000, 0.320),
-            (sx * 0.066, 0.000, Z_KNEE),
-            (sx * 0.070, -0.003, 0.190),
-            (sx * 0.072, 0.000, 0.115),
+            (sx * X_HIP_JOINT, 0.000, 0.492),
+            (sx * 0.051, 0.000, 0.420),
+            (sx * 0.056, 0.000, 0.345),
+            (sx * 0.059, 0.000, Z_KNEE),
+            (sx * 0.063, -0.003, 0.205),
+            (sx * 0.065, 0.000, 0.120),
             (sx * X_FOOT, 0.000, Z_ANKLE),
         ]
-        radii = [0.057, 0.053, 0.046, 0.040, 0.042, 0.032, 0.026]
+        radii = [0.049, 0.045, 0.040, 0.035, 0.036, 0.028, 0.022]
         tube("leg_%s" % side, path, radii, "skin_body", sides=sides)
 
     # pelvis block tying the two legs together under the shorts
     verts, faces = loft([
-        ring_superellipse(0.430, 0.088, 0.062, sides + 2, 0.80),
-        ring_superellipse(Z_CROTCH, 0.094, 0.066, sides + 2, 0.80),
-        ring_superellipse(Z_HIP, 0.096, 0.068, sides + 2, 0.80),
+        ring_superellipse(0.450, 0.076, 0.054, sides + 2, 0.80),
+        ring_superellipse(Z_CROTCH, 0.081, 0.057, sides + 2, 0.80),
+        ring_superellipse(Z_HIP, 0.083, 0.059, sides + 2, 0.80),
     ])
     make_obj("pelvis", verts, faces, "skin_body")
 
 
 FOOT_OUTLINE = [
-    (0.000, -0.090), (0.024, -0.080), (0.032, -0.052), (0.030, -0.010),
-    (0.026, 0.022), (0.014, 0.040), (-0.014, 0.040), (-0.026, 0.022),
-    (-0.030, -0.010), (-0.032, -0.052), (-0.024, -0.080),
+    (0.000, -0.086), (0.021, -0.076), (0.028, -0.050), (0.026, -0.010),
+    (0.023, 0.021), (0.012, 0.038), (-0.012, 0.038), (-0.023, 0.021),
+    (-0.026, -0.010), (-0.028, -0.050), (-0.021, -0.076),
 ]
 
 
@@ -556,7 +565,7 @@ def _foot_ring(sx, z, scale, dy, toe_out):
 
 def build_feet():
     toe_out = math.radians(7.0)
-    sole_top = 0.019
+    sole_top = 0.017
     for side, sx in (("r", -1.0), ("l", 1.0)):
         # sandal sole
         verts, faces = loft([
@@ -569,133 +578,135 @@ def build_feet():
         # foot, tapering back and up into the ankle
         verts, faces = loft([
             _foot_ring(sx, sole_top - 0.002, 0.955, 0.000, toe_out),
-            _foot_ring(sx, 0.026, 0.915, 0.008, toe_out),
-            _foot_ring(sx, 0.040, 0.800, 0.026, toe_out),
-            _foot_ring(sx, 0.056, 0.620, 0.046, toe_out),
+            _foot_ring(sx, 0.024, 0.915, 0.007, toe_out),
+            _foot_ring(sx, 0.037, 0.800, 0.024, toe_out),
+            _foot_ring(sx, 0.052, 0.620, 0.043, toe_out),
         ])
         make_obj("foot_%s" % side, verts, faces, "skin_body")
 
         # flip-flop V strap plus the toe post
         rad = max(0.008, min_feature() * 0.5)
         cx = sx * X_FOOT
-        peak = (cx, -0.046, 0.036)
+        peak = (cx, -0.043, 0.033)
         tube("strap_%s" % side,
-             [(cx - 0.031, -0.008, 0.012), (cx - 0.020, -0.030, 0.030), peak,
-              (cx + 0.020, -0.030, 0.030), (cx + 0.031, -0.008, 0.012)],
+             [(cx - 0.027, -0.007, 0.011), (cx - 0.018, -0.028, 0.027), peak,
+              (cx + 0.018, -0.028, 0.027), (cx + 0.027, -0.007, 0.011)],
              [rad] * 5, "straps", sides=6)
         tube("toepost_%s" % side,
-             [(cx + sx * 0.006, -0.072, 0.010), (cx + sx * 0.004, -0.060, 0.028), peak],
+             [(cx + sx * 0.005, -0.068, 0.009), (cx + sx * 0.004, -0.056, 0.025), peak],
              [rad * 0.9] * 3, "straps", sides=6)
 
 
 def build_shorts(sides):
     n = sides + 4
     verts, faces = loft([
-        ring_superellipse(Z_WAIST + 0.008, 0.098, 0.070, n, 0.78),
-        ring_superellipse(Z_WAIST - 0.030, 0.101, 0.073, n, 0.78),
-        ring_superellipse(Z_HIP, 0.109, 0.079, n, 0.78),
-        ring_superellipse(Z_CROTCH, 0.116, 0.083, n, 0.78),
+        ring_superellipse(Z_WAIST + 0.008, 0.083, 0.060, n, 0.78),
+        ring_superellipse(Z_WAIST - 0.030, 0.086, 0.062, n, 0.78),
+        ring_superellipse(Z_HIP, 0.093, 0.067, n, 0.78),
+        ring_superellipse(Z_CROTCH, 0.099, 0.071, n, 0.78),
         # taper into a gusset that finishes *inside* the two leg tubes -- a
         # flat bottom cap wider than the legs leaves a hard step across the front
-        ring_superellipse(0.434, 0.110, 0.066, n, 0.78),
-        ring_superellipse(0.412, 0.094, 0.034, n, 0.78),
+        ring_superellipse(0.452, 0.094, 0.056, n, 0.78),
+        ring_superellipse(0.430, 0.080, 0.029, n, 0.78),
     ])
     make_obj("shorts_seat", verts, faces, "shorts")
 
     for side, sx in (("r", -1.0), ("l", 1.0)):
         path = [
-            (sx * 0.048, 0.000, 0.472),
-            (sx * 0.052, 0.000, 0.445),
-            (sx * 0.058, 0.000, 0.400),
-            (sx * 0.064, 0.000, 0.340),
-            (sx * 0.068, 0.000, Z_HEM + 0.010),
+            (sx * 0.043, 0.000, 0.492),
+            (sx * 0.047, 0.000, 0.464),
+            (sx * 0.052, 0.000, 0.420),
+            (sx * 0.057, 0.000, 0.360),
+            (sx * 0.061, 0.000, Z_HEM + 0.010),
         ]
-        tube("shorts_leg_%s" % side, path, [0.060, 0.066, 0.068, 0.065, 0.063],
+        tube("shorts_leg_%s" % side, path, [0.051, 0.056, 0.058, 0.056, 0.054],
              "shorts", sides=sides + 2)
 
         # rolled white cuff, slightly barrelled
         path_c = [
-            (sx * 0.0672, 0.000, Z_HEM + 0.028),
-            (sx * 0.0680, 0.000, Z_HEM + 0.008),
-            (sx * 0.0688, 0.000, Z_HEM - 0.012),
+            (sx * 0.0602, 0.000, Z_HEM + 0.028),
+            (sx * 0.0610, 0.000, Z_HEM + 0.008),
+            (sx * 0.0618, 0.000, Z_HEM - 0.012),
         ]
-        tube("cuff_%s" % side, path_c, [0.066, 0.073, 0.066],
+        tube("cuff_%s" % side, path_c, [0.058, 0.067, 0.058],
              "cuffs", sides=sides + 2)
 
 
 def build_torso(sides):
     n = sides + 4
     verts, faces = loft([
-        ring_superellipse(Z_HIP - 0.030, 0.094, 0.067, n, 0.80),
-        ring_superellipse(Z_WAIST, 0.088, 0.062, n, 0.80),
-        ring_superellipse(0.640, 0.095, 0.067, n, 0.80),
-        ring_superellipse(Z_CHEST, 0.104, 0.073, n, 0.80),
-        ring_superellipse(0.760, 0.108, 0.071, n, 0.80),
-        ring_superellipse(Z_SHOULDER, 0.100, 0.063, n, 0.82),
-        ring_superellipse(Z_NECK + 0.005, 0.070, 0.050, n, 0.85),
+        ring_superellipse(Z_HIP - 0.030, 0.080, 0.057, n, 0.80),
+        ring_superellipse(Z_WAIST, 0.075, 0.053, n, 0.80),
+        ring_superellipse(0.660, 0.081, 0.057, n, 0.80),
+        ring_superellipse(Z_CHEST, 0.088, 0.062, n, 0.80),
+        ring_superellipse(0.775, 0.092, 0.060, n, 0.80),
+        ring_superellipse(Z_SHOULDER, 0.085, 0.054, n, 0.82),
+        ring_superellipse(Z_NECK + 0.005, 0.060, 0.043, n, 0.85),
     ])
     make_obj("torso", verts, faces, "skin_body")
 
     # a little pectoral definition, visible in the open V of the vest
     for sx in (-1.0, 1.0):
         verts, faces = loft([
-            ring_superellipse(0.660, 0.030, 0.014, 8, 1.0, cx=sx * 0.036, cy=-0.062),
-            ring_superellipse(0.690, 0.038, 0.019, 8, 1.0, cx=sx * 0.036, cy=-0.066),
-            ring_superellipse(0.720, 0.034, 0.016, 8, 1.0, cx=sx * 0.034, cy=-0.062),
+            ring_superellipse(0.678, 0.026, 0.012, 8, 1.0, cx=sx * 0.031, cy=-0.053),
+            ring_superellipse(0.706, 0.032, 0.016, 8, 1.0, cx=sx * 0.031, cy=-0.056),
+            ring_superellipse(0.734, 0.029, 0.014, 8, 1.0, cx=sx * 0.029, cy=-0.053),
         ])
         make_obj("pec_%s" % ("l" if sx > 0 else "r"), verts, faces, "skin_body")
 
     # neck
-    tube("neck", [(0.0, 0.006, Z_SHOULDER - 0.020), (0.0, 0.004, Z_NECK),
+    tube("neck", [(0.0, 0.005, Z_SHOULDER - 0.020), (0.0, 0.003, Z_NECK),
                   (0.0, 0.002, Z_CHIN + 0.006)],
-         [0.042, 0.037, 0.036], "skin_head", sides=sides)
+         [0.036, 0.032, 0.031], "skin_head", sides=sides)
 
     # trapezius wedges, so the neck does not read as a pipe on a slab
     for sx in (-1.0, 1.0):
         box("trap_%s" % ("l" if sx > 0 else "r"),
-            (sx * 0.058, 0.010, 0.784), (0.070, 0.070, 0.030),
-            "skin_body", rot=(0.0, sx * math.radians(14.0), 0.0), bevel=0.010)
+            (sx * 0.050, 0.008, 0.800), (0.060, 0.060, 0.026),
+            "skin_body", rot=(0.0, sx * math.radians(14.0), 0.0), bevel=0.009)
 
 
 def build_vest(sides):
     n = sides + 4
     verts, faces = loft([
-        ring_superellipse(0.545, 0.106, 0.077, n, 0.78),
-        ring_superellipse(Z_WAIST, 0.102, 0.075, n, 0.78),
-        ring_superellipse(0.640, 0.108, 0.080, n, 0.78),
-        ring_superellipse(Z_CHEST, 0.117, 0.085, n, 0.78),
-        ring_superellipse(0.760, 0.121, 0.083, n, 0.80),
-        ring_superellipse(Z_SHOULDER + 0.007, 0.113, 0.073, n, 0.88),
-        ring_superellipse(0.814, 0.094, 0.058, n, 0.92),
+        ring_superellipse(0.560, 0.090, 0.066, n, 0.78),
+        ring_superellipse(Z_WAIST, 0.087, 0.064, n, 0.78),
+        ring_superellipse(0.665, 0.092, 0.068, n, 0.78),
+        ring_superellipse(Z_CHEST, 0.100, 0.072, n, 0.78),
+        ring_superellipse(0.778, 0.103, 0.071, n, 0.80),
+        ring_superellipse(Z_SHOULDER + 0.006, 0.092, 0.060, n, 0.88),
+        ring_superellipse(0.832, 0.074, 0.046, n, 0.92),
     ])
     vest = make_obj("vest_body", verts, faces, "vest")
 
     # the two pointed front panels that hang below the hem
     for sx in (-1.0, 1.0):
         verts, faces = loft([
-            ring_superellipse(0.552, 0.032, 0.022, 8, 0.6,
-                              cx=sx * 0.040, cy=-0.062),
-            ring_superellipse(0.516, 0.028, 0.019, 8, 0.6,
-                              cx=sx * 0.043, cy=-0.060),
-            ring_superellipse(0.496, 0.013, 0.010, 8, 0.6,
-                              cx=sx * 0.045, cy=-0.058),
+            ring_superellipse(0.568, 0.028, 0.019, 8, 0.6,
+                              cx=sx * 0.035, cy=-0.053),
+            ring_superellipse(0.532, 0.024, 0.016, 8, 0.6,
+                              cx=sx * 0.037, cy=-0.051),
+            ring_superellipse(0.510, 0.011, 0.009, 8, 0.6,
+                              cx=sx * 0.039, cy=-0.050),
         ])
         make_obj("vest_tab_%s" % ("l" if sx > 0 else "r"), verts, faces, "vest")
 
-    # V-neck: a wedge widening upward, cut out of the solid front
+    # V-neck: a wedge widening upward, cut out of the solid front. The apex
+    # sits just above the top button, as in the reference -- the vest is closed
+    # below it, so a button above the apex would float in the open V.
     rings = []
-    for z, hw in ((0.648, 0.006), (0.700, 0.024), (0.760, 0.044), (0.860, 0.062)):
+    for z, hw in ((0.720, 0.005), (0.750, 0.014), (0.790, 0.026), (0.880, 0.042)):
         rings.append([(-hw, -0.200, z), (hw, -0.200, z),
-                      (hw, -0.044, z), (-hw, -0.044, z)])
+                      (hw, -0.038, z), (-hw, -0.038, z)])
     verts, faces = loft(rings)
     cutter = make_obj("vest_vcut", verts, faces, "__cutters")
     boolean(vest, cutter, 'DIFFERENCE')
     remove_object(cutter, "__cutters")
 
     # three buttons down the closure
-    br = max(0.017, min_feature())
-    for i, z in enumerate((0.700, 0.646, 0.592)):
-        depth = 0.086 - 0.004 * i
+    br = max(0.014, min_feature())
+    for i, z in enumerate((0.700, 0.645, 0.590)):
+        depth = 0.0718 - 0.0027 * i
         tube("button_%d" % i,
              [(0.0, -depth + 0.012, z), (0.0, -depth - 0.008, z)],
              [br, br * 0.86], "buttons", sides=8)
@@ -708,43 +719,43 @@ def build_arms(sides):
     # ring is the deltoid ball, so no separate shoulder cap is needed.
 
     # --- character's right arm: elbow bent, thumbs-up in front of the chest ---
-    elbow_r = (-0.130, -0.014, 0.638)
-    wrist_r = (-0.052, -0.112, 0.674)
+    elbow_r = (-0.112, -0.014, 0.656)
+    wrist_r = (-0.046, -0.098, 0.690)
     tube("arm_r",
-         [(-0.030, 0.004, 0.758), (-0.076, 0.004, 0.778), (-0.110, 0.000, 0.750),
-          (-0.126, -0.006, 0.698), elbow_r, (-0.102, -0.064, 0.648), wrist_r],
-         [0.030, 0.047, 0.046, 0.037, 0.029, 0.026, 0.023],
+         [(-0.026, 0.004, 0.776), (-0.065, 0.004, 0.796), (-0.094, 0.000, 0.768),
+          (-0.108, -0.006, 0.716), elbow_r, (-0.088, -0.058, 0.664), wrist_r],
+         [0.026, 0.040, 0.039, 0.032, 0.025, 0.022, 0.020],
          "skin_arms", sides=sides)
 
     fwd = (Vector(wrist_r) - Vector(elbow_r)).normalized()
-    fist_c = Vector(wrist_r) + fwd * 0.022
-    box("fist_r", fist_c, (0.042, 0.048, 0.042), "skin_arms",
-        forward=fwd, bevel=0.012, segments=2)
+    fist_c = Vector(wrist_r) + fwd * 0.020
+    box("fist_r", fist_c, (0.038, 0.045, 0.038), "skin_arms",
+        forward=fwd, bevel=0.010, segments=2)
 
-    thumb_base = fist_c + Vector((0.0, 0.0, 0.014))
-    thumb_tip = thumb_base + Vector((-0.003, -0.004, 0.050))
-    tr = max(0.011, min_feature() * 0.5)
-    tube("thumb_r", [tuple(thumb_base - Vector((0.0, 0.0, 0.014))),
-                     tuple(thumb_base + Vector((0.0, 0.0, 0.010))),
+    thumb_base = fist_c + Vector((0.0, 0.0, 0.012))
+    thumb_tip = thumb_base + Vector((-0.003, -0.004, 0.044))
+    tr = max(0.0095, min_feature() * 0.5)
+    tube("thumb_r", [tuple(thumb_base - Vector((0.0, 0.0, 0.012))),
+                     tuple(thumb_base + Vector((0.0, 0.0, 0.009))),
                      tuple(thumb_tip)],
          [tr, tr, tr * 0.82], "skin_arms", sides=6)
 
     # --- character's left arm: akimbo, hand resting on the hip ---
     tube("arm_l",
-         [(0.030, 0.004, 0.758), (0.076, 0.004, 0.778), (0.114, 0.002, 0.748),
-          (0.142, 0.020, 0.696), (0.152, 0.034, 0.648), (0.134, 0.012, 0.596),
-          (0.102, -0.014, 0.554)],
-         [0.030, 0.047, 0.046, 0.037, 0.029, 0.026, 0.023],
+         [(0.026, 0.004, 0.776), (0.065, 0.004, 0.796), (0.097, 0.002, 0.766),
+          (0.121, 0.018, 0.714), (0.130, 0.031, 0.666), (0.115, 0.011, 0.614),
+          (0.088, -0.012, 0.572)],
+         [0.026, 0.040, 0.039, 0.032, 0.025, 0.022, 0.020],
          "skin_arms", sides=sides)
 
-    box("hand_l", (0.100, -0.032, 0.544), (0.030, 0.056, 0.050), "skin_arms",
-        rot=(math.radians(12.0), 0.0, math.radians(-10.0)), bevel=0.011, segments=2)
+    box("hand_l", (0.086, -0.028, 0.562), (0.026, 0.048, 0.043), "skin_arms",
+        rot=(math.radians(12.0), 0.0, math.radians(-10.0)), bevel=0.010, segments=2)
 
 
 def glasses_dims():
     """Frame thickness and lens half-extents, shared with the brow placement."""
-    t = thin(0.010)
-    return t, max(0.032, t * 2.6), max(0.018, t * 1.6)
+    t = thin(0.006)
+    return t, max(0.023, t * 2.3), max(0.014, t * 1.5)
 
 
 def build_head(sides, want_scar, want_glasses):
@@ -755,9 +766,9 @@ def build_head(sides, want_scar, want_glasses):
 
     # nose -- needs to clear the face by ~1.5 mm or it vanishes into the facets
     verts, faces = loft([
-        ring_superellipse(0.876, 0.015, 0.011, 6, 0.9, cy=-0.064),
-        ring_superellipse(0.890, 0.013, 0.010, 6, 0.9, cy=-0.082),
-        ring_superellipse(0.906, 0.008, 0.007, 6, 0.9, cy=-0.072),
+        ring_superellipse(0.888, 0.012, 0.009, 6, 0.9, cy=-0.050),
+        ring_superellipse(0.902, 0.010, 0.008, 6, 0.9, cy=-0.064),
+        ring_superellipse(0.915, 0.006, 0.005, 6, 0.9, cy=-0.056),
     ])
     make_obj("nose", verts, faces, "skin_head")
 
@@ -766,8 +777,8 @@ def build_head(sides, want_scar, want_glasses):
     for side, sx in (("r", -1.0), ("l", 1.0)):
         # kept clear of the sideburn in Y: where hair merely grazes the ear the
         # carve leaves the ear joined to the head along a single edge
-        box("ear_%s" % side, (sx * 0.065, 0.008, 0.893), (0.008, 0.020, 0.025),
-            "skin_head", rot=(0.0, 0.0, 0.0), bevel=0.006, segments=2)
+        box("ear_%s" % side, (sx * 0.051, 0.006, 0.905), (0.007, 0.017, 0.021),
+            "skin_head", rot=(0.0, 0.0, 0.0), bevel=0.005, segments=2)
 
     # Brows must clear the top of the glasses rim. Where the two merely graze,
     # carving leaves two lobes joined along a single edge -- closed, but
@@ -781,85 +792,85 @@ def build_head(sides, want_scar, want_glasses):
     # eyes and brows -- relief that carves its own socket out of the head
     for side, sx in (("r", -1.0), ("l", 1.0)):
         face_relief("eye_%s" % side,
-                    ellipse_pts(sx * 0.033, Z_EYE, 0.019, 0.010),
-                    "eye_white", out=0.004, into=0.015)
+                    ellipse_pts(sx * 0.027, Z_EYE, 0.014, 0.007),
+                    "eye_white", out=0.0035, into=0.013)
         face_relief("iris_%s" % side,
-                    ellipse_pts(sx * 0.033, Z_EYE, 0.0065, 0.0065),
-                    "eye_dark", out=0.007, into=0.017)
+                    ellipse_pts(sx * 0.027, Z_EYE, 0.0045, 0.0045),
+                    "eye_dark", out=0.006, into=0.015)
         if brow_z + brow_half < Z_HAIRLINE:      # else the hair would eat them
             face_relief("brow_%s" % side,
-                        rounded_rect_pts_at(sx * 0.034, brow_z, 0.017,
-                                            brow_half, 0.0022),
-                        "eye_dark", out=0.006, into=0.013)
+                        rounded_rect_pts_at(sx * 0.027, brow_z, 0.013,
+                                            brow_half, 0.0018),
+                        "eye_dark", out=0.005, into=0.011)
 
     face_relief("mouth",
-                rounded_rect_pts_at(0.0, 0.866, 0.016, thin(0.006) * 0.5, 0.0018),
-                "eye_dark", out=0.005, into=0.014)
+                rounded_rect_pts_at(0.0, 0.878, 0.013, thin(0.006) * 0.5, 0.0015),
+                "eye_dark", out=0.0042, into=0.012)
 
     if want_scar:
         # the two bars cross, so they need different offsets from each other too
         face_relief("scar_v",
-                    rounded_rect_pts_at(-0.040, 0.896, thin(0.005) * 0.5, 0.010,
-                                        0.0015),
-                    "eye_dark", out=0.0052, into=0.0118)
+                    rounded_rect_pts_at(-0.032, 0.906, thin(0.005) * 0.5, 0.008,
+                                        0.0012),
+                    "eye_dark", out=0.0045, into=0.0100)
         face_relief("scar_h",
-                    rounded_rect_pts_at(-0.040, 0.888, 0.009,
-                                        thin(0.005) * 0.5, 0.0015),
-                    "eye_dark", out=0.0064, into=0.0131)
+                    rounded_rect_pts_at(-0.032, 0.899, 0.007,
+                                        thin(0.005) * 0.5, 0.0012),
+                    "eye_dark", out=0.0055, into=0.0112)
 
 
 def build_hair(sides):
     n = sides + 4
     verts, faces = loft([
-        ring_superellipse(Z_HAIRLINE, 0.070, 0.079, n, 0.80),
-        ring_superellipse(0.966, 0.072, 0.081, n, 0.80),
-        ring_superellipse(0.982, 0.064, 0.072, n, 0.84),
-        ring_superellipse(0.998, 0.040, 0.045, n, 0.88),
-        ring_superellipse(1.006, 0.014, 0.016, n, 0.92),
+        ring_superellipse(Z_HAIRLINE, 0.055, 0.061, n, 0.80),
+        ring_superellipse(0.974, 0.056, 0.062, n, 0.80),
+        ring_superellipse(0.986, 0.050, 0.056, n, 0.84),
+        ring_superellipse(0.998, 0.031, 0.035, n, 0.88),
+        ring_superellipse(1.004, 0.011, 0.012, n, 0.92),
     ])
     make_obj("hair_cap", verts, faces, "hair")
 
     # nape: a lofted blob that follows the skull, not a slab stuck to the back
     verts, faces = loft([
-        ring_superellipse(0.858, 0.034, 0.034, n, 0.82, cy=0.030),
-        ring_superellipse(0.886, 0.054, 0.050, n, 0.82, cy=0.028),
-        ring_superellipse(0.916, 0.063, 0.057, n, 0.82, cy=0.026),
-        ring_superellipse(0.944, 0.062, 0.056, n, 0.82, cy=0.026),
+        ring_superellipse(0.872, 0.027, 0.026, n, 0.82, cy=0.023),
+        ring_superellipse(0.898, 0.042, 0.038, n, 0.82, cy=0.022),
+        ring_superellipse(0.928, 0.049, 0.044, n, 0.82, cy=0.020),
+        ring_superellipse(0.956, 0.048, 0.043, n, 0.82, cy=0.020),
     ])
     make_obj("hair_nape", verts, faces, "hair")
 
     for side, sx in (("r", -1.0), ("l", 1.0)):
-        box("sideburn_%s" % side, (sx * 0.066, 0.044, 0.910),
-            (0.018, 0.042, 0.048), "hair", bevel=0.008, segments=2)
+        box("sideburn_%s" % side, (sx * 0.052, 0.034, 0.922),
+            (0.014, 0.033, 0.042), "hair", bevel=0.007, segments=2)
 
     # Forehead fringe: faceted quills. They have to hang below the hat brim to
     # be seen at all, but stop above the brows so they do not mask the eyes.
     for i in range(5):
         a = math.radians(-54.0 + 27.0 * i)
         ca, sa = math.cos(a), math.sin(a)
-        bx, by = 0.064 * sa, -0.078 * ca
-        tipx, tipy = 0.074 * sa, -0.088 * ca
+        bx, by = 0.050 * sa, -0.060 * ca
+        tipx, tipy = 0.058 * sa, -0.068 * ca
         # tips overlap the brows solidly rather than grazing them, and stay
         # clear of the glasses rim entirely -- a graze is what leaves shells
         # joined along an edge
-        drop = 0.020 - 0.003 * abs(i - 2)
-        spike("fringe_%d" % i, (bx, by, 0.958), (tipx, tipy, 0.958 - drop),
-              0.019, 0.013, "hair", sides=4, phase=math.pi * 0.25)
+        drop = 0.010 - 0.002 * abs(i - 2)
+        spike("fringe_%d" % i, (bx, by, 0.968), (tipx, tipy, 0.968 - drop),
+              0.015, 0.010, "hair", sides=4, phase=math.pi * 0.25)
 
 
 def build_hat(seg):
     # Sat 12 units higher than the skull demands, and nudged back, so the brim
     # does not swallow the face in three-quarter and front views.
-    brim_out = 0.152
+    brim_out = 0.120
     revolve("hat_brim", [
-        (0.062, 0.980), (brim_out, 0.969), (brim_out, 0.959), (0.062, 0.968),
-    ], "hat_straw", segments=seg, cy=0.008)
+        (0.050, 0.994), (brim_out, 0.983), (brim_out, 0.973), (0.050, 0.982),
+    ], "hat_straw", segments=seg, cy=0.007)
 
     verts, faces = loft([
-        ring_superellipse(0.964, 0.072, 0.076, seg, 1.0, cy=0.008),
-        ring_superellipse(1.006, 0.070, 0.074, seg, 1.0, cy=0.008),
-        ring_superellipse(1.040, 0.066, 0.070, seg, 1.0, cy=0.008),
-        ring_superellipse(1.048, 0.058, 0.062, seg, 1.0, cy=0.008),
+        ring_superellipse(0.976, 0.057, 0.061, seg, 1.0, cy=0.007),
+        ring_superellipse(1.014, 0.056, 0.059, seg, 1.0, cy=0.007),
+        ring_superellipse(1.046, 0.053, 0.056, seg, 1.0, cy=0.007),
+        ring_superellipse(1.053, 0.046, 0.049, seg, 1.0, cy=0.007),
     ])
     make_obj("hat_crown", verts, faces, "hat_straw")
 
@@ -868,8 +879,8 @@ def build_hat(seg):
     # the same coincident-surface degeneracy as tangency.
     band_t = max(0.008, min_detail())
     verts, faces = loft([
-        ring_superellipse(0.976, 0.072 + band_t, 0.076 + band_t, seg, 1.0, cy=0.008),
-        ring_superellipse(1.000, 0.071 + band_t, 0.075 + band_t, seg, 1.0, cy=0.008),
+        ring_superellipse(0.988, 0.057 + band_t, 0.061 + band_t, seg, 1.0, cy=0.007),
+        ring_superellipse(1.010, 0.056 + band_t, 0.060 + band_t, seg, 1.0, cy=0.007),
     ])
     make_obj("hat_band", verts, faces, "hat_band")
 
@@ -883,24 +894,24 @@ def build_glasses():
     t, hw, hh = glasses_dims()
     r = 0.005
     for side, sx in (("r", -1.0), ("l", 1.0)):
-        cx = sx * 0.033
+        cx = sx * 0.027
         frame_ring("lensrim_%s" % side,
                    rounded_rect_pts_at(cx, Z_EYE, hw, hh, r),
                    rounded_rect_pts_at(cx, Z_EYE, hw - t, hh - t,
                                        max(r - t, 0.002)),
-                   "glasses", out=0.009, into=0.006)
+                   "glasses", out=0.0075, into=0.005)
 
         # temple arm, hugging the head and ending inside the hair
         ex = cx + sx * (hw - t * 0.5)
         tube("temple_%s" % side,
              [(ex, head_front_y(ex, Z_EYE) - 0.002, Z_EYE + hh * 0.4),
-              (sx * 0.066, -0.026, Z_EYE + 0.006),
-              (sx * 0.070, 0.028, Z_EYE + 0.000)],
+              (sx * 0.052, -0.021, Z_EYE + 0.005),
+              (sx * 0.056, 0.022, Z_EYE + 0.000)],
              [t * 0.32, t * 0.29, t * 0.29], "glasses", sides=6)
 
-    bx = 0.033 - hw + t
-    tube("bridge", [(-bx, head_front_y(bx, Z_EYE) - 0.003, Z_EYE + 0.002),
-                    (bx, head_front_y(bx, Z_EYE) - 0.003, Z_EYE + 0.002)],
+    bx = 0.027 - hw + t
+    tube("bridge", [(-bx, head_front_y(bx, Z_EYE) - 0.0025, Z_EYE + 0.002),
+                    (bx, head_front_y(bx, Z_EYE) - 0.0025, Z_EYE + 0.002)],
          [t * 0.36, t * 0.36], "glasses", sides=6)
 
 
